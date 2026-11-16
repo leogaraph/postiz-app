@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import ImageWithFallback from '@gitroom/react/helpers/image.with.fallback';
 import SafeImage from '@gitroom/react/helpers/safe.image';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+import { OverviewAnalytics } from '@gitroom/frontend/components/platform-analytics/overview.analytics';
 import { RenderAnalytics } from '@gitroom/frontend/components/platform-analytics/render.analytics';
 import { Select } from '@gitroom/react/form/select';
 import { Button } from '@gitroom/react/form/button';
@@ -37,6 +38,7 @@ export const PlatformAnalytics = () => {
   const { disableXAnalytics } = useVariables();
 
   const [current, setCurrent] = useState(0);
+  const [overview, setOverview] = useState(true);
   const [key, setKey] = useState(7);
   const [refresh, setRefresh] = useState(false);
   const [collapseMenu, setCollapseMenu] = useCookie('collapseMenu', '0');
@@ -208,6 +210,15 @@ export const PlatformAnalytics = () => {
             </div>
           </div>
           <div className="flex gap-[15px] mobile:gap-[12px] flex-col mobile:flex-row mobile:overflow-x-auto mobile:ps-[12px] mobile:pt-[6px] mobile:pb-[6px] scrollbar scrollbar-thumb-fifth scrollbar-track-newBgColor">
+            <div
+              onClick={() => setOverview(true)}
+              className={clsx(
+                'flex items-center justify-center h-[36px] rounded-[8px] bg-[#612bd3] text-white text-[14px] cursor-pointer mobile:shrink-0 px-[12px]',
+                !overview && 'opacity-40 hover:opacity-100'
+              )}
+            >
+              {collapseMenu === '1' ? '▦' : 'Visão geral'}
+            </div>
             {sortedIntegrations.map((integration, index) => (
               <div
                 key={integration.id}
@@ -219,6 +230,7 @@ export const PlatformAnalytics = () => {
                     );
                     return;
                   }
+                  setOverview(false);
                   setRefresh(true);
                   setTimeout(() => {
                     setRefresh(false);
@@ -227,7 +239,7 @@ export const PlatformAnalytics = () => {
                 }}
                 className={clsx(
                   'flex gap-[12px] items-center group/profile justify-center hover:bg-boxHover rounded-e-[8px] mobile:shrink-0',
-                  currentIntegration.id !== integration.id &&
+                  (overview || currentIntegration.id !== integration.id) &&
                     'opacity-20 hover:opacity-100 cursor-pointer'
                 )}
               >
@@ -298,7 +310,25 @@ export const PlatformAnalytics = () => {
             </div>
             <div className="flex-1">
               {!!keys && !!currentIntegration && !refresh && (
-                <RenderAnalytics integration={currentIntegration} date={keys} />
+                overview ? (
+                  <OverviewAnalytics
+                    date={keys}
+                    onOpen={(id) => {
+                      const i = sortedIntegrations.findIndex(
+                        (x) => x.id === id
+                      );
+                      if (i >= 0) {
+                        setCurrent(i);
+                        setOverview(false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <RenderAnalytics
+                    integration={currentIntegration}
+                    date={keys}
+                  />
+                )
               )}
             </div>
           </div>

@@ -13,6 +13,15 @@ export class AnalyticsController {
     private _postsService: PostsService
   ) {}
 
+  // must stay above '/:integration'
+  @Get('/overview')
+  async overview(
+    @GetOrgFromRequest() org: Organization,
+    @Query('date') date: string
+  ) {
+    return this._integrationService.analyticsOverview(org, date);
+  }
+
   @Get('/:integration')
   async getIntegration(
     @GetOrgFromRequest() org: Organization,

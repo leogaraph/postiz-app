@@ -938,6 +938,38 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     }
   }
 
+  // Add a metric = add one line here. Keys: YouTube Analytics API channel metrics
+  // (https://developers.google.com/youtube/analytics/channel_reports).
+  // Retention per video (audienceWatchRatio) needs dimensions=elapsedVideoTimeRatio + filters=video==ID: separate report, add in a new method.
+  private static readonly ANALYTICS_METRICS: {
+    key: string;
+    label: string;
+    unit?: AnalyticsData['unit'];
+    average?: boolean;
+  }[] = [
+    { key: 'views', label: 'Views' },
+    { key: 'estimatedMinutesWatched', label: 'Estimated Minutes Watched' },
+    {
+      key: 'averageViewDuration',
+      label: 'Average View Duration',
+      average: true,
+      unit: 'seconds',
+    },
+    {
+      key: 'averageViewPercentage',
+      label: 'Average View Percentage',
+      average: true,
+      unit: 'percent',
+    },
+    { key: 'subscribersGained', label: 'Subscribers Gained' },
+    { key: 'subscribersLost', label: 'Subscribers Lost' },
+    { key: 'likes', label: 'Likes' },
+    { key: 'dislikes', label: 'Dislikes' },
+    { key: 'comments', label: 'Comments' },
+    { key: 'shares', label: 'Shares' },
+    { key: 'videosAddedToPlaylists', label: 'Videos Added To Playlists' },
+  ];
+
   async analytics(
     id: string,
     accessToken: string,
@@ -950,79 +982,40 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       const { client, youtubeAnalytics } = clientAndYoutube();
       client.setCredentials({ access_token: accessToken });
 
-      const youtubeClient = youtubeAnalytics(client);
-      const { data } = await youtubeClient.reports.query({
+      const metrics = YoutubeProvider.ANALYTICS_METRICS;
+      const { data } = await youtubeAnalytics(client).reports.query({
         ids: 'channel==MINE',
         startDate,
         endDate,
-        metrics:
-          'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,likes,subscribersLost',
+        metrics: metrics.map((m) => m.key).join(','),
         dimensions: 'day',
         sort: 'day',
       });
 
-      const columns = data?.columnHeaders?.map((p) => p.name)!;
-      const mappedData = data?.rows?.map((p) => {
-        return columns.reduce((acc, curr, index) => {
-          acc[curr!] = p[index];
-          return acc;
-        }, {} as any);
-      });
+      const columns = data?.columnHeaders?.map((p) => p.name) || [];
+      const rows = data?.rows || [];
 
-      const acc = [] as any[];
-      acc.push({
-        label: 'Estimated Minutes Watched',
-        data: mappedData?.map((p: any) => ({
-          total: p.estimatedMinutesWatched,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Average View Duration',
-        average: true,
-        data: mappedData?.map((p: any) => ({
-          total: p.averageViewDuration,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Average View Percentage',
-        average: true,
-        data: mappedData?.map((p: any) => ({
-          total: p.averageViewPercentage,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Subscribers Gained',
-        data: mappedData?.map((p: any) => ({
-          total: p.subscribersGained,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Subscribers Lost',
-        data: mappedData?.map((p: any) => ({
-          total: p.subscribersLost,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Likes',
-        data: mappedData?.map((p: any) => ({
-          total: p.likes,
-          date: p.day,
-        })),
-      });
-
-      return acc;
-    } catch (err) {
-      return [];
+      return metrics.map((m) => {
+        const col = columns.indexOf(m.key);
+        return {
+          label: m.label,
+          average: m.average,
+          unit: m.unit,
+          data: rows.map((r) => ({ total: r[col], date: r[0] })),
+        };
+      }) as AnalyticsData[];
+    } catch (err: any) {
+      // 401 -> token refresh + retry (checkAnalytics). Anything else: throw too,
+      // so an error is not cached for 1h as an empty result.
+      if (err?.response?.status === 401 || err?.code === 401) {
+        throw new RefreshToken(
+          this.identifier,
+          JSON.stringify(err?.response?.data || {}),
+          '{}'
+        );
+      }
+      console.error('YouTube analytics error:', err?.message || err);
+      throw err;
     }
   }
 

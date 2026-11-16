@@ -3,6 +3,7 @@ import { Integration } from '@prisma/client';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { ChartSocial } from '@gitroom/frontend/components/analytics/chart-social';
+import { formatMetric } from '@gitroom/frontend/components/platform-analytics/overview.analytics';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 
@@ -10,6 +11,7 @@ interface AnalyticsDataItem {
   label: string;
   data: Array<{ total: number; date: string }>;
   average?: boolean;
+  unit?: 'number' | 'percent' | 'seconds';
   percentageChange?: number;
 }
 
@@ -221,6 +223,9 @@ export const RenderAnalytics: FC<{
       const value =
         (p?.data.reduce((acc: number, curr: { total: number }) => acc + curr.total, 0) || 0) /
         (p.average ? p.data.length : 1);
+      if (p.unit) {
+        return formatMetric(value, p.unit);
+      }
       if (p.average) {
         return value.toFixed(2) + '%';
       }

@@ -529,13 +529,68 @@ export class IntegrationService {
         );
         return loadAnalytics;
       } catch (e) {
-        if (e instanceof RefreshToken) {
+        if (e instanceof RefreshToken && !forceRefresh) {
           return this.checkAnalytics(org, integration, date, true);
         }
+        console.error(
+          `analytics failed for ${getIntegration.providerIdentifier}/${getIntegration.name}:`,
+          (e as any)?.message || e
+        );
       }
     }
 
     return [];
+  }
+
+  // One row per channel with period totals, for the analytics overview table.
+  // change = % of 2nd half of the period vs 1st half (null when series too short).
+  async analyticsOverview(org: { id: string }, date: string) {
+    const supported = ['youtube', 'instagram', 'instagram-standalone'];
+    const list = (await this.getIntegrationsList(org.id)).filter(
+      (i) =>
+        supported.includes(i.providerIdentifier) &&
+        !i.disabled &&
+        !i.refreshNeeded &&
+        !i.inBetweenSteps
+    );
+
+    const rows: any[] = [];
+    // ponytail: batches of 5, per-channel cache (1h) keeps repeat opens cheap
+    for (let i = 0; i < list.length; i += 5) {
+      const batch = await Promise.all(
+        list.slice(i, i + 5).map(async (ch) => {
+          let series: any[] = [];
+          try {
+            series = (await this.checkAnalytics(org as any, ch.id, date)) || [];
+          } catch (e) {
+            series = [];
+          }
+          return {
+            id: ch.id,
+            name: ch.name,
+            picture: ch.picture,
+            identifier: ch.providerIdentifier,
+            metrics: series.map((m) => {
+              const vals = (m.data || []).map((d: any) => Number(d.total) || 0);
+              const sum = vals.reduce((a: number, b: number) => a + b, 0);
+              const total = m.average && vals.length ? sum / vals.length : sum;
+              const half = Math.floor(vals.length / 2);
+              let change: number | null = null;
+              if (half >= 2) {
+                const avg = (a: number[]) =>
+                  a.reduce((x, y) => x + y, 0) / a.length;
+                const first = avg(vals.slice(0, half));
+                const second = avg(vals.slice(vals.length - half));
+                change = first ? ((second - first) / first) * 100 : null;
+              }
+              return { label: m.label, total, change, unit: m.unit };
+            }),
+          };
+        })
+      );
+      rows.push(...batch);
+    }
+    return rows;
   }
 
   customers(orgId: string) {
