@@ -15,6 +15,7 @@ export interface AnalyticsMetric {
   average?: boolean;
   ratio?: boolean;
   notDaily?: boolean;
+  curve?: boolean; // each date is the elapsed 0-1 ratio of a video
   aggregation?: 'sum' | 'average' | 'latest';
   breakdowns?: AnalyticsBreakdownItem[];
   total?: string;

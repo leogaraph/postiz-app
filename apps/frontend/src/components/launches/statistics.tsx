@@ -63,10 +63,12 @@ export const StatisticsModal: FC<{
     ];
   }, [t]);
 
-  const metrics: AnalyticsMetric[] = useMemo(
-    () => (Array.isArray(analyticsData) ? analyticsData : []),
-    [analyticsData]
-  );
+  const [metrics, curves] = useMemo(() => {
+    const all: AnalyticsMetric[] = Array.isArray(analyticsData)
+      ? analyticsData
+      : [];
+    return [all.filter((m) => !m.curve), all.filter((m) => m.curve)];
+  }, [analyticsData]);
   const series = metrics.find((metric) => isSeries(metric));
 
   const isLoading = isLoadingStatistics || isLoadingAnalytics;
@@ -139,11 +141,14 @@ export const StatisticsModal: FC<{
                 </div>
               )}
               <BreakdownPanels metrics={metrics} />
-              {series && (
-                <div className="p-[16px] bg-newTableHeader border border-newTableBorder rounded-[12px]">
-                  <AnalyticsChart metric={series} className="h-[220px]" />
+              {[...(series ? [series] : []), ...curves].map((metric) => (
+                <div
+                  key={metric.label}
+                  className="p-[16px] bg-newTableHeader border border-newTableBorder rounded-[12px]"
+                >
+                  <AnalyticsChart metric={metric} className="h-[220px]" />
                 </div>
-              )}
+              ))}
             </div>
           )}
 

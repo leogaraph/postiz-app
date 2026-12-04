@@ -1141,7 +1141,7 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     const today = dayjs().format('YYYY-MM-DD');
 
     try {
-      const { client, youtube } = clientAndYoutube();
+      const { client, youtube, youtubeAnalytics } = clientAndYoutube();
       client.setCredentials({ access_token: accessToken });
       const youtubeClient = youtube(client);
 
@@ -1192,7 +1192,13 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
         });
       }
 
-      return result;
+      return result.concat(
+        await this.videoRetention(
+          youtubeAnalytics(client),
+          postId,
+          video.snippet?.publishedAt!
+        )
+      );
     } catch (err: any) {
       // Expired or revoked token, checkPostAnalytics refreshes it and retries once
       if (err?.response?.status === 401) {
@@ -1202,11 +1208,87 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
           '{}'
         );
       }
-      console.error(
-        'Error fetching YouTube post analytics:',
-        err?.message || err
-      );
-      return [];
+      // Thrown, so checkPostAnalytics logs it and never caches it as empty
+      throw err;
     }
+  }
+
+  // How much of one video is watched, since it was published (the statistics
+  // above are lifetime numbers too). A video with too few views has no rows.
+  private async videoRetention(
+    youtubeClient: any,
+    videoId: string,
+    publishedAt: string
+  ): Promise<AnalyticsData[]> {
+    const report = {
+      ids: 'channel==MINE',
+      // the API counts days in Pacific time, which can be a day behind
+      startDate: dayjs(publishedAt).subtract(1, 'day').format('YYYY-MM-DD'),
+      endDate: dayjs().format('YYYY-MM-DD'),
+      filters: `video==${videoId}`,
+    };
+
+    // audience retention takes a single video per query
+    const [{ data: period }, { data: retention }] = await Promise.all([
+      youtubeClient.reports.query({
+        ...report,
+        metrics: 'averageViewDuration,averageViewPercentage',
+      }),
+      youtubeClient.reports.query({
+        ...report,
+        dimensions: 'elapsedVideoTimeRatio',
+        metrics: 'audienceWatchRatio,relativeRetentionPerformance',
+        sort: 'elapsedVideoTimeRatio',
+      }),
+    ]);
+
+    const column = (from: any, key: string): number =>
+      (from?.columnHeaders || []).findIndex((c: any) => c.name === key);
+    const today = report.endDate;
+    const result: AnalyticsData[] = [];
+
+    const averages = period?.rows?.[0];
+    if (Number(averages?.[column(period, 'averageViewDuration')])) {
+      for (const [key, label, unit] of [
+        ['averageViewDuration', 'Average View Duration', 'seconds'],
+        ['averageViewPercentage', 'Average View Percentage', undefined],
+      ] as const) {
+        result.push({
+          label,
+          percentageChange: 0,
+          average: true,
+          ...(unit ? { unit } : {}),
+          data: [{ total: String(averages![column(period, key)]), date: today }],
+        });
+      }
+    }
+
+    const elapsed = column(retention, 'elapsedVideoTimeRatio');
+    for (const [key, label] of [
+      ['audienceWatchRatio', 'Audience Retention'],
+      ['relativeRetentionPerformance', 'Relative Retention'],
+    ]) {
+      const value = column(retention, key);
+      const data = (retention?.rows || [])
+        .filter((row: any[]) => row[value] !== null)
+        .map((row: any[]) => ({
+          total: String(row[value]),
+          date: String(row[elapsed]),
+        }));
+
+      if (data.length) {
+        result.push({
+          label,
+          percentageChange: 0,
+          ratio: true,
+          curve: true,
+          notDaily: true,
+          aggregation: 'average',
+          data,
+        });
+      }
+    }
+
+    return result;
   }
 }

@@ -41,6 +41,12 @@ export const AnalyticsChart: FC<{
       : 0;
   }, [points, metric]);
 
+  // a point of a curve is a position in the video, of a series a day
+  const when = (date: string, format: string) =>
+    metric.curve
+      ? `${Math.round(Number(date) * 100)}%`
+      : dayjs(date).format(format);
+
   const peak = useMemo(
     () =>
       points.reduce(
@@ -93,16 +99,20 @@ export const AnalyticsChart: FC<{
             pointHoverBorderColor: dark ? '#1e1d1d' : '#ffffff',
             pointHoverBorderWidth: 2,
           },
-          {
-            label: t('analytics_average', 'Average'),
-            data: points.map(() => average),
-            borderColor: text,
-            borderWidth: 1,
-            borderDash: [4, 4],
-            pointRadius: 0,
-            pointHoverRadius: 0,
-            fill: false,
-          },
+          ...(metric.curve
+            ? []
+            : [
+                {
+                  label: t('analytics_average', 'Average'),
+                  data: points.map(() => average),
+                  borderColor: text,
+                  borderWidth: 1,
+                  borderDash: [4, 4],
+                  pointRadius: 0,
+                  pointHoverRadius: 0,
+                  fill: false,
+                },
+              ]),
         ],
       },
       options: {
@@ -122,7 +132,7 @@ export const AnalyticsChart: FC<{
               maxTicksLimit: 7,
               maxRotation: 0,
               callback(value) {
-                return dayjs(points[Number(value)]?.date).format('MMM D');
+                return when(points[Number(value)]?.date, 'MMM D');
               },
             },
           },
@@ -152,7 +162,8 @@ export const AnalyticsChart: FC<{
             displayColors: false,
             callbacks: {
               title(items) {
-                return dayjs(points[items[0]?.dataIndex]?.date).format(
+                return when(
+                  points[items[0]?.dataIndex]?.date,
                   'ddd, MMM D, YYYY'
                 );
               },
@@ -180,7 +191,7 @@ export const AnalyticsChart: FC<{
           <div className="text-textItemBlur">
             {t('analytics_peak', 'Peak {{value}} on {{date}}', {
               value: formatMetric(peak.value, metric),
-              date: dayjs(peak.date).format('MMM D'),
+              date: when(peak.date, 'MMM D'),
             })}
           </div>
         )}

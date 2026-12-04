@@ -76,6 +76,12 @@ If the post is published but Postiz does not know its id on the platform, the re
                   .describe(
                     'The same metric over the previous period of the same length, when the platform can load it'
                   ),
+                curve: z
+                  .boolean()
+                  .optional()
+                  .describe(
+                    'The data points follow the video length: each "date" is the elapsed 0-1 ratio of the video'
+                  ),
                 breakdowns: z
                   .array(
                     z.object({
@@ -139,6 +145,7 @@ If the post is published but Postiz does not know its id on the platform, the re
               ...(p.aggregation ? { aggregation: p.aggregation } : {}),
               ...(p.ratio ? { ratio: true } : {}),
               ...(p.notDaily ? { notDaily: true } : {}),
+              ...(p.curve ? { curve: true } : {}),
               ...(p.previous
                 ? {
                     previous: {
