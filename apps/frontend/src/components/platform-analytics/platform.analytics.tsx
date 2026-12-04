@@ -2,7 +2,7 @@
 
 import useSWR from 'swr';
 import { useCallback, useMemo, useState } from 'react';
-import { orderBy, uniqBy } from 'lodash';
+import { orderBy, uniq, uniqBy } from 'lodash';
 import clsx from 'clsx';
 import ImageWithFallback from '@gitroom/react/helpers/image.with.fallback';
 import {
@@ -11,6 +11,7 @@ import {
 } from '@gitroom/frontend/components/ui/platform.icon.component';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { RenderAnalytics } from '@gitroom/frontend/components/platform-analytics/render.analytics';
+import { OverviewAnalytics } from '@gitroom/frontend/components/platform-analytics/overview.analytics';
 import dayjs from 'dayjs';
 import { Button } from '@gitroom/react/form/button';
 import { useRouter } from 'next/navigation';
@@ -42,6 +43,7 @@ export const PlatformAnalytics = () => {
   const router = useRouter();
 
   const [current, setCurrent] = useState(0);
+  const [overview, setOverview] = useState(false);
   const [key, setKey] = useState(7);
   const [refresh, setRefresh] = useState(false);
   const [collapseMenu, setCollapseMenu] = useCookie('collapseMenu', '0');
@@ -83,13 +85,19 @@ export const PlatformAnalytics = () => {
       30: t('30_days', '30 Days'),
       90: t('90_days', '90 Days'),
     };
-    return (currentIntegration.analyticsDays as number[])
+    // the overview offers every range one of the channels supports
+    const supported: number[] = overview
+      ? uniq<number>(
+          sortedIntegrations.flatMap((p: any) => p.analyticsDays)
+        ).sort((a, b) => a - b)
+      : currentIntegration.analyticsDays;
+    return supported
       .filter((p) => days[p])
       .map((p) => ({
         key: p,
         value: days[p],
       }));
-  }, [currentIntegration]);
+  }, [currentIntegration, overview, sortedIntegrations]);
   const keys = useMemo(() => {
     if (!currentIntegration) {
       return 7;
@@ -98,7 +106,7 @@ export const PlatformAnalytics = () => {
       return key;
     }
     return options[0]?.key;
-  }, [key, currentIntegration]);
+  }, [key, currentIntegration, options]);
 
   if (isLoading) {
     return (
@@ -175,6 +183,21 @@ export const PlatformAnalytics = () => {
             </div>
           </div>
           <div className="flex gap-[15px] mobile:gap-[12px] flex-col mobile:flex-row mobile:overflow-x-auto mobile:ps-[12px] mobile:pt-[6px] mobile:pb-[6px] scrollbar scrollbar-thumb-fifth scrollbar-track-newBgColor">
+            <button
+              type="button"
+              onClick={() => setOverview(true)}
+              className={clsx(
+                'flex items-center justify-center h-[36px] px-[12px] rounded-[8px] text-[14px] font-[500] mobile:shrink-0',
+                overview
+                  ? 'text-textItemFocused bg-boxFocused'
+                  : 'text-textItemBlur hover:bg-boxHover'
+              )}
+            >
+              <span className="group-[.sidebar]:hidden">
+                {t('analytics_overview', 'Overview')}
+              </span>
+              <span className="hidden group-[.sidebar]:inline">▦</span>
+            </button>
             {sortedIntegrations.map((integration, index) => (
               <div
                 key={integration.id}
@@ -191,6 +214,7 @@ export const PlatformAnalytics = () => {
                     setRefresh(false);
                   }, 10);
                   setCurrent(index);
+                  setOverview(false);
                 }}
                 className={clsx(
                   'flex gap-[12px] items-center group/profile justify-center hover:bg-boxHover rounded-e-[8px] mobile:shrink-0',
@@ -275,7 +299,9 @@ export const PlatformAnalytics = () => {
             <div className="flex items-center justify-between gap-[12px] mobile:flex-col mobile:items-stretch">
               <div className="flex flex-col min-w-0">
                 <div className="text-[18px] font-[600] truncate">
-                  {currentIntegration?.name}
+                  {overview
+                    ? t('analytics_overview', 'Overview')
+                    : currentIntegration?.name}
                 </div>
                 <div className="text-[13px] text-textItemBlur">
                   {dayjs().subtract(keys, 'day').format('MMM D')} -{' '}
@@ -301,7 +327,19 @@ export const PlatformAnalytics = () => {
               </div>
             </div>
             <div className="flex-1">
-              {!!keys && !!currentIntegration && !refresh && (
+              {!!keys && !!currentIntegration && !refresh && overview && (
+                <OverviewAnalytics
+                  integrations={sortedIntegrations}
+                  date={keys}
+                  onOpen={(id) => {
+                    setCurrent(
+                      sortedIntegrations.findIndex((p) => p.id === id)
+                    );
+                    setOverview(false);
+                  }}
+                />
+              )}
+              {!!keys && !!currentIntegration && !refresh && !overview && (
                 <RenderAnalytics integration={currentIntegration} date={keys} />
               )}
             </div>

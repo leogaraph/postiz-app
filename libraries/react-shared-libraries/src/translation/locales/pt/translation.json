@@ -961,6 +961,8 @@
   "analytics_per_day": "{{value}} por dia",
   "analytics_peak": "Pico de {{value}} em {{date}}",
   "analytics_top_posts": "Principais publicações",
+  "analytics_overview": "Visão geral",
+  "analytics_overview_channel": "Canal",
   "analytics_more_metrics": "Mais métricas",
   "message_variation": "Mensagem {{number}}",
   "add_at_least_one_keyword": "Adicione pelo menos uma palavra-chave",

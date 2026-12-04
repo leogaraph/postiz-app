@@ -8,6 +8,7 @@ import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import {
   AnalyticsMetric,
   formatMetric,
+  metricTotal,
 } from '@gitroom/frontend/components/platform-analytics/analytics.metric';
 
 // The one large chart of the analytics page: the selected metric day by day,
@@ -29,13 +30,16 @@ export const AnalyticsChart: FC<{
     [metric]
   );
 
-  const average = useMemo(
-    () =>
-      points.length
-        ? points.reduce((all, point) => all + point.value, 0) / points.length
-        : 0,
-    [points]
-  );
+  // for a metric that is itself an average, the line is the period value: the
+  // mean of the daily points would weigh a day without views like any other
+  const average = useMemo(() => {
+    if (metric.average && !metric.ratio) {
+      return metricTotal(metric);
+    }
+    return points.length
+      ? points.reduce((all, point) => all + point.value, 0) / points.length
+      : 0;
+  }, [points, metric]);
 
   const peak = useMemo(
     () =>

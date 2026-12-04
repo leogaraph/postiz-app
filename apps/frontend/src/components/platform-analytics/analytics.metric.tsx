@@ -18,6 +18,7 @@ export interface AnalyticsMetric {
   aggregation?: 'sum' | 'average' | 'latest';
   breakdowns?: AnalyticsBreakdownItem[];
   total?: string;
+  unit?: 'seconds';
   previous?: { total: string; from: string; to: string };
 }
 
@@ -52,9 +53,16 @@ export const metricTotal = (metric: AnalyticsMetric): number => {
 // 284K in tiles and lists, the exact value in titles and tooltips
 export const formatMetric = (
   value: number,
-  metric: Pick<AnalyticsMetric, 'average' | 'ratio'>,
+  metric: Pick<AnalyticsMetric, 'average' | 'ratio' | 'unit'>,
   compact = true
 ) => {
+  if (metric.unit === 'seconds') {
+    const seconds = Math.round(Number(value || 0));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(
+      2,
+      '0'
+    )}`;
+  }
   // a 0-1 ratio is shown as a percentage
   if (metric.ratio) {
     return `${(Number(value || 0) * 100).toFixed(2)}%`;
@@ -71,6 +79,12 @@ export const formatMetric = (
   ).format(value || 0);
 };
 
+// The change in % against the previous period, when the platform gave one
+export const periodChange = (metric: AnalyticsMetric, value: number) => {
+  const previous = metric.previous ? Number(metric.previous.total) : 0;
+  return previous ? ((value - previous) / previous) * 100 : undefined;
+};
+
 // The line under a tile's value: the change against the previous period
 // when the platform gave one, otherwise what the value means
 const TileContext: FC<{ metric: AnalyticsMetric; value: number }> = ({
@@ -80,8 +94,9 @@ const TileContext: FC<{ metric: AnalyticsMetric; value: number }> = ({
   const t = useT();
   const previous = metric.previous ? Number(metric.previous.total) : 0;
 
-  if (metric.previous && previous) {
-    const change = ((value - previous) / previous) * 100;
+  const change = periodChange(metric, value);
+
+  if (metric.previous && change !== undefined) {
     return (
       <>
         <span

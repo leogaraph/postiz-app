@@ -1031,6 +1031,33 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     }
   }
 
+  // Channel report metrics, add a metric by adding a line:
+  // https://developers.google.com/youtube/analytics/channel_reports
+  private static readonly ANALYTICS_METRICS: Array<
+    { key: string } & Pick<AnalyticsData, 'label' | 'average' | 'unit'>
+  > = [
+    { key: 'views', label: 'Views' },
+    { key: 'estimatedMinutesWatched', label: 'Estimated Minutes Watched' },
+    {
+      key: 'averageViewDuration',
+      label: 'Average View Duration',
+      average: true,
+      unit: 'seconds',
+    },
+    {
+      key: 'averageViewPercentage',
+      label: 'Average View Percentage',
+      average: true,
+    },
+    { key: 'subscribersGained', label: 'Subscribers Gained' },
+    { key: 'subscribersLost', label: 'Subscribers Lost' },
+    { key: 'likes', label: 'Likes' },
+    { key: 'dislikes', label: 'Dislikes' },
+    { key: 'comments', label: 'Comments' },
+    { key: 'shares', label: 'Shares' },
+    { key: 'videosAddedToPlaylists', label: 'Videos Added To Playlists' },
+  ];
+
   analyticsDays() {
     return [7, 30, 90];
   }
@@ -1052,82 +1079,56 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       client.setCredentials({ access_token: accessToken });
 
       const youtubeClient = youtubeAnalytics(client);
-      const { data } = await youtubeClient.reports.query({
-        ids: 'channel==MINE',
-        startDate,
-        endDate,
-        metrics:
-          'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,likes,subscribersLost',
-        dimensions: 'day',
-        sort: 'day',
-      });
+      const report = { ids: 'channel==MINE', startDate, endDate };
+      const metrics = YoutubeProvider.ANALYTICS_METRICS;
+      const averages = metrics.filter((m) => m.average);
 
-      const columns = data?.columnHeaders?.map((p) => p.name)!;
-      const mappedData = data?.rows?.map((p) => {
-        return columns.reduce((acc, curr, index) => {
-          acc[curr!] = p[index];
-          return acc;
-        }, {} as any);
-      });
+      // Averages can't be rebuilt from the daily rows (days don't weigh the
+      // same): the period value comes from a report without the day dimension
+      const [{ data }, { data: period }] = await Promise.all([
+        youtubeClient.reports.query({
+          ...report,
+          metrics: metrics.map((m) => m.key).join(','),
+          dimensions: 'day',
+          sort: 'day',
+        }),
+        youtubeClient.reports.query({
+          ...report,
+          metrics: averages.map((m) => m.key).join(','),
+        }),
+      ]);
 
-      const acc = [] as any[];
-      acc.push({
-        label: 'Estimated Minutes Watched',
-        aggregation: 'sum',
-        data: mappedData?.map((p: any) => ({
-          total: p.estimatedMinutesWatched,
-          date: p.day,
-        })),
-      });
+      const column = (from: typeof data, key: string) =>
+        (from?.columnHeaders || []).findIndex((c) => c.name === key);
 
-      acc.push({
-        label: 'Average View Duration',
-        average: true,
-        data: mappedData?.map((p: any) => ({
-          total: p.averageViewDuration,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Average View Percentage',
-        average: true,
-        data: mappedData?.map((p: any) => ({
-          total: p.averageViewPercentage,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Subscribers Gained',
-        aggregation: 'sum',
-        data: mappedData?.map((p: any) => ({
-          total: p.subscribersGained,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Subscribers Lost',
-        aggregation: 'sum',
-        data: mappedData?.map((p: any) => ({
-          total: p.subscribersLost,
-          date: p.day,
-        })),
-      });
-
-      acc.push({
-        label: 'Likes',
-        aggregation: 'sum',
-        data: mappedData?.map((p: any) => ({
-          total: p.likes,
-          date: p.day,
-        })),
-      });
-
-      return acc;
-    } catch (err) {
-      return [];
+      return metrics.map(({ key, ...metric }) => {
+        const day = column(data, 'day');
+        const value = column(data, key);
+        return {
+          ...metric,
+          ...(metric.average
+            ? {
+                total: String(period?.rows?.[0]?.[column(period, key)] ?? 0),
+              }
+            : { aggregation: 'sum' as const }),
+          data: (data?.rows || []).map((row) => ({
+            total: row[value],
+            date: row[day],
+          })),
+        };
+      }) as AnalyticsData[];
+    } catch (err: any) {
+      // Expired or revoked token, checkAnalytics refreshes it and retries once.
+      // Anything else is thrown too, so a failure is logged and never cached as
+      // an empty result.
+      if (err?.response?.status === 401) {
+        throw new RefreshToken(
+          this.identifier,
+          JSON.stringify(err.response.data || {}),
+          '{}'
+        );
+      }
+      throw err;
     }
   }
 

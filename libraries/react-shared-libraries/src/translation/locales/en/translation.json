@@ -963,6 +963,8 @@
   "analytics_per_day": "{{value}} per day",
   "analytics_peak": "Peak {{value}} on {{date}}",
   "analytics_top_posts": "Top posts",
+  "analytics_overview": "Overview",
+  "analytics_overview_channel": "Channel",
   "analytics_more_metrics": "More metrics",
   "message_variation": "Message {{number}}",
   "add_at_least_one_keyword": "Add at least one keyword",

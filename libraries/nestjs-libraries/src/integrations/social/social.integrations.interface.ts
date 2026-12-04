@@ -85,7 +85,8 @@ export interface AnalyticsData {
   notDaily?: boolean; // The points are not one per day (e.g. a start and an end value): the period total is shown, never charted
   aggregation?: 'sum' | 'average' | 'latest'; // How the daily points make the period value: sum (default), average (daily unique counts like reach) or latest (levels like total followers)
   breakdowns?: AnalyticsBreakdown[]; // The metric split by a dimension (content type, reaction...), shown inside its card
-  total?: string; // The period value, set by the analytics service from data and aggregation
+  total?: string; // The period value: given by the provider when the platform aggregates it, else set by the analytics service from data and aggregation
+  unit?: 'seconds'; // The values are durations in seconds, shown as m:ss
   previous?: { total: string; from: string; to: string }; // The same metric over the previous period of the same length, when the provider loads it
 }
 

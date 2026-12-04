@@ -844,9 +844,14 @@ export class IntegrationService {
         );
         return analytics;
       } catch (e) {
-        if (e instanceof RefreshToken) {
+        // refresh once: a platform that still rejects the new token must not loop
+        if (e instanceof RefreshToken && !forceRefresh) {
           return this.checkAnalytics(org, integration, date, true);
         }
+        console.error(
+          `Analytics failed for ${getIntegration.providerIdentifier} channel ${getIntegration.id}:`,
+          (e as Error)?.message || e
+        );
       }
     }
 
@@ -862,7 +867,7 @@ export class IntegrationService {
     days = 0
   ): AnalyticsData[] {
     return (analytics || []).map((metric) => {
-      const total = this.periodTotal(metric);
+      const total = metric.total ?? this.periodTotal(metric);
       const earlier = previous.find((p) => p.label === metric.label);
 
       // Platforms that report days late (YouTube, LinkedIn followers) return
@@ -875,7 +880,9 @@ export class IntegrationService {
           ? { ...earlier, data: earlier.data.slice(0, metric.data.length) }
           : earlier;
 
-      const before = days ? this.periodTotal(comparable) : undefined;
+      const before = days
+        ? comparable?.total ?? this.periodTotal(comparable)
+        : undefined;
 
       return {
         ...metric,
