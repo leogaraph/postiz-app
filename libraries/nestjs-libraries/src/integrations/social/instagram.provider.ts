@@ -695,9 +695,55 @@ export class InstagramProvider
     return handle.replace(/^@+/, '');
   }
 
+  // Names the publish step that failed (it travels with the error into the post)
+  // and logs what Graph answered. Never log the URL: it carries the token.
+  private async igStep<T>(step: string, func: () => Promise<T>): Promise<T> {
+    try {
+      return await func();
+    } catch (err: any) {
+      const detail = err?.details?.[0];
+      let graph: any = {};
+      try {
+        const body = JSON.parse(detail.json);
+        graph = body.error || body;
+      } catch (e) {
+        /**empty**/
+      }
+
+      if (detail) {
+        detail.step = step;
+      }
+
+      console.log(
+        `[instagram] ${step} failed`,
+        JSON.stringify({
+          httpStatus: detail?.httpStatus,
+          code: graph.code,
+          error_subcode: graph.error_subcode,
+          message: String(
+            graph.message || graph.status || err?.message || ''
+          ).replace(/access_token=[^&\s"]+/g, 'access_token=***'),
+        })
+      );
+
+      throw err;
+    }
+  }
+
   // Single, read-only status check of a media container - the polling loops
   // that used to live inside post() are now driven by the post workflow.
   private async igContainerStatus(
+    containerId: string,
+    checkToken: string,
+    type: string,
+    step: 'child_status' | 'carousel_status' | 'publish_probe'
+  ): Promise<string> {
+    return this.igStep(step, () =>
+      this.readContainerStatus(containerId, checkToken, type)
+    );
+  }
+
+  private async readContainerStatus(
     containerId: string,
     checkToken: string,
     type: string
@@ -719,7 +765,8 @@ export class InstagramProvider
           this.identifier,
           JSON.stringify({ status_code, status }),
           '{}',
-          handleError?.value
+          handleError?.value,
+          200
         );
       }
       throw new BadBody(
@@ -728,7 +775,8 @@ export class InstagramProvider
         '{}',
         handleError?.value ||
           (status !== status_code && status) ||
-          'Instagram could not process the media'
+          'Instagram could not process the media',
+        200
       );
     }
 
@@ -747,7 +795,8 @@ export class InstagramProvider
       const status = await this.igContainerStatus(
         containerId,
         checkToken,
-        type
+        type,
+        'publish_probe'
       );
       const { data } =
         status === 'PUBLISHED'
@@ -896,14 +945,16 @@ export class InstagramProvider
               )}`
             : ``;
 
-        const { id: photoId } = await (
-          await this.fetch(
-            `https://${type}/${META_GRAPH_API_VERSION}/${id}/media?${mediaType}${altText}${isCarousel}${itemCollaborators}${itemAiGenerated}${trialParams}${audioConfiguration}&access_token=${accessToken}${caption}`,
-            {
-              method: 'POST',
-            }
-          )
-        ).json();
+        const { id: photoId } = await this.igStep('create_child', async () =>
+          (
+            await this.fetch(
+              `https://${type}/${META_GRAPH_API_VERSION}/${id}/media?${mediaType}${altText}${isCarousel}${itemCollaborators}${itemAiGenerated}${trialParams}${audioConfiguration}&access_token=${accessToken}${caption}`,
+              {
+                method: 'POST',
+              }
+            )
+          ).json()
+        );
 
         return photoId;
       }) || []
@@ -962,7 +1013,8 @@ export class InstagramProvider
       const status = await this.igContainerStatus(
         pendingData.carouselId,
         checkToken,
-        pendingData.type
+        pendingData.type,
+        'carousel_status'
       );
 
       if (status === 'IN_PROGRESS') {
@@ -986,7 +1038,8 @@ export class InstagramProvider
       const status = await this.igContainerStatus(
         containerId,
         checkToken,
-        pendingData.type
+        pendingData.type,
+        'child_status'
       );
 
       if (status === 'IN_PROGRESS') {
@@ -1034,20 +1087,23 @@ export class InstagramProvider
         const status = await this.igContainerStatus(
           mediaCreationId,
           checkToken,
-          pendingData.type
+          pendingData.type,
+          'child_status'
         );
         if (status === 'PUBLISHED') {
           continue;
         }
 
-        const { id: mediaId } = await (
-          await this.fetch(
-            `https://${pendingData.type}/${META_GRAPH_API_VERSION}/${igId}/media_publish?creation_id=${mediaCreationId}&access_token=${accessToken}&field=id`,
-            {
-              method: 'POST',
-            }
-          )
-        ).json();
+        const { id: mediaId } = await this.igStep('media_publish', async () =>
+          (
+            await this.fetch(
+              `https://${pendingData.type}/${META_GRAPH_API_VERSION}/${igId}/media_publish?creation_id=${mediaCreationId}&access_token=${accessToken}&field=id`,
+              {
+                method: 'POST',
+              }
+            )
+          ).json()
+        );
         lastMediaId = mediaId;
       }
 
@@ -1069,26 +1125,32 @@ export class InstagramProvider
       // create the carousel container and hand back to the workflow to wait
       // for it (an orphan container from a crashed run is invisible, so
       // re-running this is safe)
-      const { id: containerId } = await (
-        await this.fetch(
-          `https://${pendingData.type}/${META_GRAPH_API_VERSION}/${igId}/media?caption=${encodeURIComponent(
-            pendingData.message || ''
-          )}&media_type=CAROUSEL&children=${encodeURIComponent(
-            pendingData.containers.join(',')
-          )}${
-            pendingData.collaborators?.length
-              ? `&collaborators=${encodeURIComponent(
-                  JSON.stringify(pendingData.collaborators)
-                )}`
-              : ``
-          }${
-            pendingData.madeWithAi ? `&is_ai_generated=true` : ``
-          }&access_token=${accessToken}`,
-          {
-            method: 'POST',
-          }
-        )
-      ).json();
+      const { id: containerId } = await this.igStep(
+        'create_carousel',
+        async () =>
+          (
+            await this.fetch(
+              `https://${
+                pendingData.type
+              }/${META_GRAPH_API_VERSION}/${igId}/media?caption=${encodeURIComponent(
+                pendingData.message || ''
+              )}&media_type=CAROUSEL&children=${encodeURIComponent(
+                pendingData.containers.join(',')
+              )}${
+                pendingData.collaborators?.length
+                  ? `&collaborators=${encodeURIComponent(
+                      JSON.stringify(pendingData.collaborators)
+                    )}`
+                  : ``
+              }${
+                pendingData.madeWithAi ? `&is_ai_generated=true` : ``
+              }&access_token=${accessToken}`,
+              {
+                method: 'POST',
+              }
+            )
+          ).json()
+      );
 
       return {
         status: 'pending',
@@ -1103,14 +1165,16 @@ export class InstagramProvider
 
     let mediaId: string;
     try {
-      ({ id: mediaId } = await (
-        await this.fetch(
-          `https://${pendingData.type}/${META_GRAPH_API_VERSION}/${igId}/media_publish?creation_id=${creationId}&access_token=${accessToken}&field=id`,
-          {
-            method: 'POST',
-          }
-        )
-      ).json());
+      ({ id: mediaId } = await this.igStep('media_publish', async () =>
+        (
+          await this.fetch(
+            `https://${pendingData.type}/${META_GRAPH_API_VERSION}/${igId}/media_publish?creation_id=${creationId}&access_token=${accessToken}&field=id`,
+            {
+              method: 'POST',
+            }
+          )
+        ).json()
+      ));
     } catch (err) {
       // Instagram sometimes answers media_publish with 2207051 ("action is
       // blocked") and still publishes the container: ask Instagram before
