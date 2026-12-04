@@ -63,7 +63,13 @@ export function truncateForTemporal(value: any, max: number): string {
 }
 
 export class RefreshToken extends ApplicationFailure {
-  constructor(identifier: string, json: string, body: BodyInit, message = '') {
+  constructor(
+    identifier: string,
+    json: string,
+    body: BodyInit,
+    message = '',
+    httpStatus?: number
+  ) {
     super(
       truncateForTemporal(message, MAX_FAILURE_MESSAGE),
       'refresh_token',
@@ -73,6 +79,7 @@ export class RefreshToken extends ApplicationFailure {
           identifier,
           json: truncateForTemporal(json, MAX_FAILURE_FIELD),
           body: truncateForTemporal(body, MAX_FAILURE_FIELD),
+          httpStatus,
         },
       ]
     );
@@ -84,7 +91,13 @@ export class RefreshToken extends ApplicationFailure {
 // user cap): the channel must be disconnected so the user re-connects it,
 // possibly through another provider (see MIGRATE_PROVIDERS).
 export class Disconnect extends ApplicationFailure {
-  constructor(identifier: string, json: string, body: BodyInit, message = '') {
+  constructor(
+    identifier: string,
+    json: string,
+    body: BodyInit,
+    message = '',
+    httpStatus?: number
+  ) {
     super(
       truncateForTemporal(message, MAX_FAILURE_MESSAGE),
       'disconnect',
@@ -94,6 +107,7 @@ export class Disconnect extends ApplicationFailure {
           identifier,
           json: truncateForTemporal(json, MAX_FAILURE_FIELD),
           body: truncateForTemporal(body, MAX_FAILURE_FIELD),
+          httpStatus,
         },
       ]
     );
@@ -123,12 +137,19 @@ export class PublishedWithError extends ApplicationFailure {
 }
 
 export class BadBody extends ApplicationFailure {
-  constructor(identifier: string, json: string, body: BodyInit, message = '') {
+  constructor(
+    identifier: string,
+    json: string,
+    body: BodyInit,
+    message = '',
+    httpStatus?: number
+  ) {
     super(truncateForTemporal(message, MAX_FAILURE_MESSAGE), 'bad_body', true, [
       {
         identifier,
         json: truncateForTemporal(json, MAX_FAILURE_FIELD),
         body: truncateForTemporal(body, MAX_FAILURE_FIELD),
+        httpStatus,
       },
     ]);
   }
@@ -620,7 +641,13 @@ export abstract class SocialAbstract {
     if (totalRetries > 2) {
       // Include the platform's actual response body so the failure is
       // diagnosable, instead of an empty '{}'.
-      throw new BadBody(identifier, json, options.body || '{}', message);
+      throw new BadBody(
+        identifier,
+        json,
+        options.body || '{}',
+        message,
+        request.status
+      );
     }
 
     const handleError = this.handleErrors(json || '{}', request.status);
@@ -659,7 +686,8 @@ export abstract class SocialAbstract {
         identifier,
         json,
         options.body!,
-        handleError?.value
+        handleError?.value,
+        request.status
       );
     }
 
@@ -672,7 +700,8 @@ export abstract class SocialAbstract {
         identifier,
         json,
         options.body!,
-        handleError?.value
+        handleError?.value,
+        request.status
       );
     }
 
@@ -680,7 +709,8 @@ export abstract class SocialAbstract {
       identifier,
       json,
       options.body!,
-      handleError?.value || 'Unknown Error'
+      handleError?.value || 'Unknown Error',
+      request.status
     );
   }
 
