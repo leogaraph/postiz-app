@@ -89,6 +89,8 @@ export interface AnalyticsData {
   total?: string; // The period value: given by the provider when the platform aggregates it, else set by the analytics service from data and aggregation
   unit?: 'seconds'; // The values are durations in seconds, shown as m:ss
   previous?: { total: string; from: string; to: string }; // The same metric over the previous period of the same length, when the provider loads it
+  coverage?: { from: string; to: string }; // First and last day the value covers, when it isn't the period asked for
+  unavailable?: 'no-reports' | 'no-data' | 'error'; // There is no value (empty data), never to be shown as zero. A response with an 'error' one isn't cached
 }
 
 

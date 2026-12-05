@@ -63,12 +63,29 @@ export const StatisticsModal: FC<{
     ];
   }, [t]);
 
-  const [metrics, curves] = useMemo(() => {
+  const [metrics, curves, missing, covered] = useMemo(() => {
     const all: AnalyticsMetric[] = Array.isArray(analyticsData)
       ? analyticsData
       : [];
-    return [all.filter((m) => !m.curve), all.filter((m) => m.curve)];
+    const loaded = all.filter((m) => !m.unavailable);
+    return [
+      loaded.filter((m) => !m.curve),
+      loaded.filter((m) => m.curve),
+      all.filter((m) => m.unavailable),
+      loaded.filter((m) => m.coverage),
+    ];
   }, [analyticsData]);
+  const unavailableText = {
+    'no-reports': t(
+      'analytics_no_reports',
+      'YouTube reports are not available yet (they can take up to 48 hours)'
+    ),
+    'no-data': t(
+      'analytics_no_video_data',
+      'No thumbnail data for this video in the reported days'
+    ),
+    error: t('analytics_unavailable', 'Unavailable'),
+  };
   const series = metrics.find((metric) => isSeries(metric));
 
   const isLoading = isLoadingStatistics || isLoadingAnalytics;
@@ -136,6 +153,23 @@ export const StatisticsModal: FC<{
                       <span className="font-[500] tabular-nums">
                         {formatMetric(metricTotal(metric), metric)}
                       </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(covered.length > 0 || missing.length > 0) && (
+                <div className="flex flex-col gap-[4px] text-[13px] text-textItemBlur">
+                  {covered.length > 0 && (
+                    <div>
+                      {covered.map((metric) => metric.label).join(', ')}:{' '}
+                      {covered[0].coverage!.from} - {covered[0].coverage!.to}
+                    </div>
+                  )}
+                  {missing.map((metric) => (
+                    <div key={metric.label}>
+                      {metric.label}: {unavailableText[metric.unavailable!]}
+                      {metric.coverage &&
+                        ` (${metric.coverage.from} - ${metric.coverage.to})`}
                     </div>
                   ))}
                 </div>

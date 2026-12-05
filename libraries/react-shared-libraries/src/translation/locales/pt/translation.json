@@ -1092,5 +1092,8 @@
   "automation_needs_reconnect": "Reconecte este canal para usar esta automação",
   "create_a_new_automation": "Criar uma nova automação",
   "automation_mention_keyword": "Dica: peça na sua publicação para as pessoas comentarem {{keyword}}, assim elas sabem o que escrever.",
-  "automation_selected_paused": "Esta automação está pausada. Ative-a em Automações para responder aos comentários desta publicação."
+  "automation_selected_paused": "Esta automação está pausada. Ative-a em Automações para responder aos comentários desta publicação.",
+  "analytics_no_reports": "Relatórios do YouTube ainda não disponíveis (podem levar até 48 horas)",
+  "analytics_no_video_data": "Sem dados de miniatura para este vídeo nos dias dos relatórios",
+  "analytics_unavailable": "Indisponível"
 }

@@ -33,6 +33,17 @@ vi.mock('googleapis', () => ({
     youtubeAnalytics: () => ({
       reports: { query: (params: any) => h.query(params) },
     }),
+    // a channel whose reach job has no report yet
+    youtubereporting: () => ({
+      jobs: {
+        list: async () => ({
+          data: {
+            jobs: [{ id: 'job', reportTypeId: 'channel_reach_basic_a1' }],
+          },
+        }),
+        reports: { list: async () => ({ data: {} }) },
+      },
+    }),
   },
 }));
 vi.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
@@ -132,7 +143,11 @@ describe('YouTube video retention', () => {
       report(params.dimensions ? curve : averages, [])
     );
 
-    expect((await load()).map((p: any) => p.label)).toEqual(['Views']);
+    expect((await load()).map((p: any) => p.label)).toEqual([
+      'Views',
+      'Thumbnail Impressions',
+      'Thumbnail CTR',
+    ]);
   });
 
   it('refreshes the token on 401 and loads again', async () => {

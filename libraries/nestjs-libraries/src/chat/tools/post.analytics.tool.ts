@@ -76,6 +76,18 @@ If the post is published but Postiz does not know its id on the platform, the re
                   .describe(
                     'The same metric over the previous period of the same length, when the platform can load it'
                   ),
+                coverage: z
+                  .object({ from: z.string(), to: z.string() })
+                  .optional()
+                  .describe(
+                    'First and last day the value covers, when it is not the period asked for'
+                  ),
+                unavailable: z
+                  .string()
+                  .optional()
+                  .describe(
+                    'There is no value (this is not zero): no-reports, no-data or error'
+                  ),
                 curve: z
                   .boolean()
                   .optional()
@@ -146,6 +158,8 @@ If the post is published but Postiz does not know its id on the platform, the re
               ...(p.ratio ? { ratio: true } : {}),
               ...(p.notDaily ? { notDaily: true } : {}),
               ...(p.curve ? { curve: true } : {}),
+              ...(p.coverage ? { coverage: p.coverage } : {}),
+              ...(p.unavailable ? { unavailable: p.unavailable } : {}),
               ...(p.previous
                 ? {
                     previous: {

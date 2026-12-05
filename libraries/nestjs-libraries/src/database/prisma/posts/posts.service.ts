@@ -396,14 +396,17 @@ export class PostsService {
           getIntegration
         )
       );
-      await ioRedis.set(
-        `integration:${orgId}:${post.id}:${date}`,
-        JSON.stringify(loadAnalytics),
-        'EX',
-        !process.env.NODE_ENV || process.env.NODE_ENV === 'development'
-          ? 1
-          : 3600
-      );
+      // a metric that failed to load is asked again next time
+      if (!loadAnalytics.some((metric) => metric.unavailable === 'error')) {
+        await ioRedis.set(
+          `integration:${orgId}:${post.id}:${date}`,
+          JSON.stringify(loadAnalytics),
+          'EX',
+          !process.env.NODE_ENV || process.env.NODE_ENV === 'development'
+            ? 1
+            : 3600
+        );
+      }
       return loadAnalytics;
     } catch (e) {
       // Retry once with a refreshed token
@@ -474,12 +477,16 @@ export class PostsService {
         publishDate: post.publishDate,
         releaseURL: post.releaseURL,
         analytics: Array.isArray(analytics)
-          ? analytics.map((metric) => ({
-              label: metric.label,
-              total: metric.total ?? String(metric.data?.[0]?.total ?? ''),
-              ...(metric.average ? { average: true } : {}),
-              ...(metric.ratio ? { ratio: true } : {}),
-            }))
+          ? analytics
+              // a metric limited to other days, or without a value, only
+              // makes sense in the statistics modal, which says so
+              .filter((metric) => !metric.coverage && !metric.unavailable)
+              .map((metric) => ({
+                label: metric.label,
+                total: metric.total ?? String(metric.data?.[0]?.total ?? ''),
+                ...(metric.average ? { average: true } : {}),
+                ...(metric.ratio ? { ratio: true } : {}),
+              }))
           : [],
       });
     }

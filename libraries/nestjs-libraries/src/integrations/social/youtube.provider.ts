@@ -23,11 +23,61 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
 import * as process from 'node:process';
 import dayjs from 'dayjs';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import { createReadStream, statSync } from 'fs';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashboard.function.decorator';
+
+// Thumbnail impressions only exist in the Reporting API: one job per channel,
+// one CSV per day
+const REACH_REPORT = 'channel_reach_basic_a1';
+// What 100% is in video_thumbnail_impressions_ctr. Google's docs don't say the
+// unit (fraction or percentage): assumed a 0-1 fraction, to be confirmed with
+// the first real CSV. A value above this fails instead of showing a wrong number.
+const REACH_CTR_MAX = 1;
+// Google serves a report for up to 60 days, a report id never changes content
+const REACH_CACHE_SECONDS = 60 * 24 * 3600;
+
+// videoId: [impressions, clicks]
+type ReachDay = Record<string, [number, number]>;
+
+const parseReachCsv = (csv: string): ReachDay => {
+  const [header, ...lines] = String(csv).trim().split(/\r?\n/);
+  const names = header.split(',');
+  const [video, impressions, ctr] = [
+    'video_id',
+    'video_thumbnail_impressions',
+    'video_thumbnail_impressions_ctr',
+  ].map((name) => {
+    const index = names.indexOf(name);
+    if (index < 0) {
+      throw new Error(`Reach report without the ${name} column`);
+    }
+    return index;
+  });
+
+  const day: ReachDay = {};
+  for (const line of lines) {
+    // only ids and numbers, never quoted
+    const cells = line.split(',');
+    const shown = Number(cells[impressions] || NaN);
+    const rate = shown === 0 && !cells[ctr] ? 0 : Number(cells[ctr] || NaN);
+    if (
+      cells.length !== names.length ||
+      !(shown >= 0) ||
+      !(rate >= 0 && rate <= REACH_CTR_MAX)
+    ) {
+      throw new Error('Invalid row in the reach report');
+    }
+    const total = (day[cells[video]] ||= [0, 0]);
+    total[0] += shown;
+    total[1] += (shown * rate) / REACH_CTR_MAX;
+  }
+
+  return day;
+};
 
 const clientAndYoutube = () => {
   const client = new google.auth.OAuth2({
@@ -48,13 +98,19 @@ const clientAndYoutube = () => {
       auth: newClient,
     });
 
+  const youtubeReporting = (newClient: OAuth2Client) =>
+    google.youtubereporting({
+      version: 'v1',
+      auth: newClient,
+    });
+
   const oauth2 = (newClient: OAuth2Client) =>
     google.oauth2({
       version: 'v2',
       auth: newClient,
     });
 
-  return { client, youtube, oauth2, youtubeAnalytics };
+  return { client, youtube, oauth2, youtubeAnalytics, youtubeReporting };
 };
 
 @Rules(
@@ -1141,7 +1197,8 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     const today = dayjs().format('YYYY-MM-DD');
 
     try {
-      const { client, youtube, youtubeAnalytics } = clientAndYoutube();
+      const { client, youtube, youtubeAnalytics, youtubeReporting } =
+        clientAndYoutube();
       client.setCredentials({ access_token: accessToken });
       const youtubeClient = youtube(client);
 
@@ -1192,13 +1249,21 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
         });
       }
 
-      return result.concat(
-        await this.videoRetention(
+      const [retention, reach] = await Promise.all([
+        this.videoRetention(
           youtubeAnalytics(client),
           postId,
           video.snippet?.publishedAt!
-        )
-      );
+        ),
+        this.videoReach(
+          client,
+          youtubeReporting(client),
+          integrationId,
+          postId
+        ),
+      ]);
+
+      return result.concat(retention, reach);
     } catch (err: any) {
       // Expired or revoked token, checkPostAnalytics refreshes it and retries once
       if (err?.response?.status === 401) {
@@ -1211,6 +1276,175 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       // Thrown, so checkPostAnalytics logs it and never caches it as empty
       throw err;
     }
+  }
+
+  // Thumbnail impressions and CTR of one video, over the daily reports Google
+  // still serves (about 60 days), not over the video's life. A day without a
+  // report (late or expired) inside that range is not counted.
+  private async videoReach(
+    client: any,
+    reporting: any,
+    channelId: string,
+    videoId: string
+  ): Promise<AnalyticsData[]> {
+    const metrics = (
+      values: [number | undefined, number | undefined],
+      coverage?: { from: string; to: string },
+      unavailable: AnalyticsData['unavailable'] = 'no-data'
+    ): AnalyticsData[] =>
+      (
+        [
+          { label: 'Thumbnail Impressions', aggregation: 'sum' },
+          {
+            label: 'Thumbnail CTR',
+            aggregation: 'average',
+            ratio: true,
+          },
+        ] as const
+      ).map((metric, index) => {
+        const value = values[index];
+        return {
+          ...metric,
+          percentageChange: 0,
+          notDaily: true,
+          ...(coverage ? { coverage } : {}),
+          ...(value === undefined
+            ? { unavailable, data: [] }
+            : {
+                total: String(value),
+                data: [{ total: String(value), date: coverage!.to }],
+              }),
+        };
+      });
+
+    try {
+      const reports = await this.reachReports(reporting);
+      if (!reports.length) {
+        return metrics([undefined, undefined], undefined, 'no-reports');
+      }
+
+      const coverage = {
+        from: reports[0].startTime.slice(0, 10),
+        to: reports[reports.length - 1].startTime.slice(0, 10),
+      };
+      let found = false;
+      let impressions = 0;
+      let clicks = 0;
+      // 5 downloads at a time; any failure fails all, never a partial sum
+      for (let i = 0; i < reports.length; i += 5) {
+        const days = await Promise.all(
+          reports
+            .slice(i, i + 5)
+            .map((report) => this.reachDay(client, channelId, report))
+        );
+        for (const day of days) {
+          if (day[videoId]) {
+            found = true;
+            impressions += day[videoId][0];
+            clicks += day[videoId][1];
+          }
+        }
+      }
+
+      return metrics(
+        [
+          found ? impressions : undefined,
+          impressions ? clicks / impressions : undefined,
+        ],
+        coverage
+      );
+    } catch (err: any) {
+      // only an expired or revoked token is worth a refresh
+      if (err?.response?.status === 401) {
+        throw err;
+      }
+      // never the whole error: a request error carries the Authorization header
+      console.log(
+        'YouTube reach report failed:',
+        err?.response?.status || '',
+        String(err?.message || err)
+          .replace(/https?:\/\/\S+/g, '[url]')
+          .slice(0, 300)
+      );
+      return metrics([undefined, undefined], undefined, 'error');
+    }
+  }
+
+  // The channel's daily reach reports, oldest first, one per day. Creates the
+  // channel's job the first time: Google keeps it, nothing is stored here.
+  private async reachReports(
+    reporting: any
+  ): Promise<{ id: string; startTime: string; downloadUrl: string }[]> {
+    const list = async (resource: any, key: string, params: any) => {
+      const all: any[] = [];
+      let pageToken: string | undefined;
+      do {
+        const { data } = await resource.list({
+          ...params,
+          ...(pageToken ? { pageToken } : {}),
+        });
+        all.push(...(data?.[key] || []));
+        pageToken = data?.nextPageToken;
+      } while (pageToken);
+      return all;
+    };
+    const findJob = async () =>
+      (await list(reporting.jobs, 'jobs', {})).find(
+        (job) => job.reportTypeId === REACH_REPORT
+      );
+
+    let job = await findJob();
+    if (!job) {
+      try {
+        ({ data: job } = await reporting.jobs.create({
+          requestBody: {
+            name: 'Postiz thumbnail reach',
+            reportTypeId: REACH_REPORT,
+          },
+        }));
+      } catch (err: any) {
+        // 409: another request created it meanwhile
+        job = err?.response?.status === 409 ? await findJob() : undefined;
+        if (!job) {
+          throw err;
+        }
+      }
+    }
+
+    // a re-issued day (backfill) comes as a new report, the newest one counts
+    const days = new Map<string, any>();
+    for (const report of await list(reporting.jobs.reports, 'reports', {
+      jobId: job.id,
+    })) {
+      const other = days.get(report.startTime);
+      if (!other || Date.parse(report.createTime) > Date.parse(other.createTime)) {
+        days.set(report.startTime, report);
+      }
+    }
+
+    return [...days.values()].sort((a, b) =>
+      a.startTime.localeCompare(b.startTime)
+    );
+  }
+
+  private async reachDay(
+    client: any,
+    channelId: string,
+    report: { id: string; downloadUrl: string }
+  ): Promise<ReachDay> {
+    const key = `youtube:reach:${channelId}:${report.id}`;
+    const cached = await ioRedis.get(key);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const { data } = await client.request({
+      url: report.downloadUrl,
+      responseType: 'text',
+    });
+    const day = parseReachCsv(data);
+    await ioRedis.set(key, JSON.stringify(day), 'EX', REACH_CACHE_SECONDS);
+    return day;
   }
 
   // How much of one video is watched, since it was published (the statistics

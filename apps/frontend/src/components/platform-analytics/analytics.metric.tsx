@@ -21,6 +21,8 @@ export interface AnalyticsMetric {
   total?: string;
   unit?: 'seconds';
   previous?: { total: string; from: string; to: string };
+  coverage?: { from: string; to: string }; // the days the value covers
+  unavailable?: 'no-reports' | 'no-data' | 'error'; // no value, not zero
 }
 
 // A metric with a point per day can drive the chart, a period total can't
